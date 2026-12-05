@@ -1,31 +1,44 @@
 mod net;
 mod player;
+mod tunnel;
 
 use net::{Peer, SyncMessage};
 use player::{Player, mpv::MPV};
 use std::{
     env::{self},
-    io, thread,
+    io::{self},
+    thread,
     time::Duration,
 };
 
-const ADDR: &str = "127.0.0.1:7878";
+use crate::tunnel::Tunnel;
+use qr2term;
 
 fn main() -> io::Result<()> {
     let args: Vec<String> = env::args().collect();
-    if args.len() < 3 {
-        eprint!("Usage: {} <host|gues> <mpv_socket>", args[0]);
+    if args.len() < 4 {
+        eprintln!(
+            "Usage: {} <host|guest> <mpv_socket> <local address>",
+            args[0]
+        );
         return Ok(());
     }
 
     let role = &args[1];
     let socket_path = &args[2];
+    let addr = &args[3];
+
     let mut player = MPV::connect(socket_path)?;
 
     match role.as_str() {
         "host" => {
-            println!("Waiting for guest on {ADDR}");
-            let mut peer = Peer::listen(ADDR)?;
+            let mut tunnel = Tunnel::new(addr)?;
+            let tunnel_url = tunnel.url();
+            println!("Tunnel URL: {tunnel_url}");
+            qr2term::print_qr(tunnel_url).expect("failed to print QR");
+
+            println!("Waiting for guest on {addr}");
+            let mut peer = Peer::listen(addr)?;
 
             loop {
                 let pos = player.get_pos()?;
@@ -35,14 +48,13 @@ fn main() -> io::Result<()> {
         }
         "guest" => {
             println!("Connecting to the host..");
-            let mut peer = Peer::connect(ADDR)?;
+            let mut peer = Peer::connect(addr)?;
             println!("Connected! Following host...");
 
             loop {
                 match peer.recv()? {
                     SyncMessage::Play => player.play()?,
                     SyncMessage::Pause => player.pause()?,
-
                     SyncMessage::Seek(target) => {
                         let local = player.get_pos()?;
                         if (target - local).abs() > 0.5 {
@@ -55,5 +67,6 @@ fn main() -> io::Result<()> {
         }
         _ => eprintln!("Unknown role '{role}', use 'host' or 'guest'"),
     }
+
     Ok(())
 }

@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+qr2term = "0.3.3"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+tokio = "1.54.1"
+tokio-tungstenite = "0.30.0"
+tungstenite = "0.30.0"
 
