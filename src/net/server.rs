@@ -1,4 +1,4 @@
-use crate::net::{Envelope, SyncMessage};
+use crate::net::{Envelope, ServerMessage, SyncMessage, Welcome};
 use axum::{
     extract::{
         State,
@@ -6,7 +6,6 @@ use axum::{
     },
     response::IntoResponse,
 };
-use serde_json;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::sync::broadcast;
 
@@ -17,91 +16,160 @@ async fn ws_handler(
     State(tx): State<broadcast::Sender<String>>,
 ) -> impl IntoResponse {
     let client_id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+
     ws.on_upgrade(move |socket| handle_socket(socket, tx, client_id))
 }
 
 async fn handle_socket(mut socket: WebSocket, tx: broadcast::Sender<String>, client_id: u64) {
     let mut rx = tx.subscribe();
 
+    // Send Welcome directly to the connecting client.
+    let welcome = ServerMessage::Welcome(Welcome { client_id });
+
+    let result = serde_json::to_string(&welcome);
+
+    match result {
+        Ok(msg) => {
+            let result = socket.send(Message::Text(msg.into())).await;
+
+            match result {
+                Ok(()) => {
+                    println!("Welcome message sent to: {client_id}");
+                }
+                Err(e) => {
+                    eprintln!("Failed to send Welcome to {client_id}: {e}");
+                    return;
+                }
+            }
+        }
+        Err(e) => {
+            eprintln!("Failed to serialize Welcome for {client_id}: {e}");
+            return;
+        }
+    }
+
     loop {
         tokio::select! {
+            // Client -> Server
             msg = socket.recv() => {
                 match msg {
-                    Some(Ok(message))=>{
+                    Some(Ok(message)) => {
                         match message {
-                            Message::Text(text) =>{
-                                // deserialize to SyncMessage from the client
-                                    let result = serde_json::from_str::<SyncMessage>(text.as_str());
-                                    match result{
-                                        Ok(sync_message)=>{
+                            Message::Text(text) => {
+                                let result =
+                                    serde_json::from_str::<SyncMessage>(text.as_str());
 
-                                            let client = Envelope{
-                                              sender_id:  client_id,
-                                              message: sync_message
-                                            };
-                                        // broadcast to the tx
-                                            let result = serde_json::to_string(&client);
-                                            match result {
-                                                Ok(msg)=>{
-                                                    let result = tx.send(msg);
-                                                    match result {
-                                                        Ok(n)=>{
-                                                            println!("Message sent to {n} users");
-                                                            }
-                                                        Err(e) => {
-                                                            println!("Couldn't transmit message: {e}");
-                                                        }
+                                match result {
+                                    Ok(sync_message) => {
+                                        let envelope = Envelope {
+                                            sender_id: client_id,
+                                            message: sync_message,
+                                        };
+
+                                        let server_message =
+                                            ServerMessage::Playback(envelope);
+
+                                        // Serialize and broadcast.
+                                        let result =
+                                            serde_json::to_string(&server_message);
+
+                                        match result {
+                                            Ok(msg) => {
+                                                let result = tx.send(msg);
+
+                                                match result {
+                                                    Ok(n) => {
+                                                        println!("Message sent to {n} users");
                                                     }
-                                                },
-                                                Err(e)=>{
-                                                    println!("Failed to deserialize the message from client: {e}");
+                                                    Err(e) => {
+                                                        eprintln!(
+                                                            "Couldn't transmit message: {e}"
+                                                        );
+                                                    }
                                                 }
                                             }
-
-                                        },
-                                            Err(e)=>{
-                                               println!("Failed to serialize message: {e}") ;
+                                            Err(e) => {
+                                                eprintln!(
+                                                    "Failed to serialize server message: {e}"
+                                                );
                                             }
-
                                         }
-
+                                    }
+                                    Err(e) => {
+                                        eprintln!(
+                                            "Failed to deserialize client message: {e}"
+                                        );
+                                    }
+                                }
                             }
 
                             _ => {
-                                todo!()
+                                eprintln!("Message other than text appeard on the socket. CLosing..");
+                                break;
                             }
-
                         }
-                    },
-                    Some(Err(error))=>{
-                        print!("{}", error);
+                    }
+
+                    Some(Err(error)) => {
+                        eprintln!("WebSocket receive error: {error}");
                         break;
                     }
 
-                    None=> {
+                    None => {
                         break;
                     }
                 }
             }
 
-            msg = rx.recv()=> {
-                match msg {
-                    Ok(message)=>{
-                        // message came in the rx channel need to send to the socket
-                    let result = socket.send(Message::from( message)).await;
-                    match result {
-                        Ok(())=>{
-                            println!("Message sent successfully");
-                        },
-                        Err(e)=>{
-                            println!("Failed to send the message in socket: {e}");
-                            break;
+            // Server broadcast -> Client
+            result = rx.recv() => {
+                match result {
+                    Ok(msg) => {
+                        let result =
+                            serde_json::from_str::<ServerMessage>(&msg);
+
+                        match result {
+                            Ok(server_message) => {
+                                match server_message {
+                                    ServerMessage::Playback(envelope) => {
+                                        // Prevent echoing to the original sender.
+                                        if envelope.sender_id == client_id {
+                                            continue;
+                                        }
+
+                                        let result = socket
+                                            .send(Message::Text(msg.into()))
+                                            .await;
+
+                                        match result {
+                                            Ok(()) => {
+                                                println!(
+                                                    "Message sent to {client_id}"
+                                                );
+                                            }
+                                            Err(e) => {
+                                                eprintln!(
+                                                    "Failed to send message to {client_id}, closing socket: {e}"
+                                                );
+                                                break;
+                                            }
+                                        }
+                                    }
+
+                                    ServerMessage::Welcome(_) => {}
+                                }
+                            }
+                            Err(e) => {
+                                eprintln!(
+                                    "Failed to deserialize broadcast message for {client_id}: {e}"
+                                );
+                            }
                         }
                     }
-                    },
 
-                    Err(e)=>{
-                        println!("Failed to send the broadcast: {e}");
+                    Err(e) => {
+                        // Broadcast receive errors handled later.
+                        eprintln!("Broadcast receive error for {client_id}: {e}");
                     }
                 }
             }

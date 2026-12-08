@@ -36,7 +36,10 @@ async fn main() -> io::Result<()> {
     let mut player = MPV::connect(socket_path)?;
 
     match role.as_str() {
+        // host will do everything that guests do + run the server
         "host" => {}
+        // Guests will only run mpv connect to it and broadcast their events + response to the
+        // others events
         "guest" => {}
         _ => eprintln!("Unknown role '{role}', use 'host' or 'guest'"),
     }

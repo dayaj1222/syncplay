@@ -7,6 +7,7 @@ edition = "2024"
 axum = { version = "0.8.9", features = ["ws"] }
 features = "0.10.0"
 full = "0.3.0"
+futures-util = "0.3.34"
 qr2term = "0.3.3"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"

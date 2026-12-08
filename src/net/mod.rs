@@ -5,16 +5,28 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "lowercase")]
-enum SyncMessage {
+pub enum SyncMessage {
     Seek(i32),
     Pause,
     Play,
 }
 
-type ClientId = u64;
+pub type ClientId = u64;
 
 #[derive(Serialize, Deserialize)]
-struct Envelope {
-    sender_id: ClientId,
-    message: SyncMessage,
+pub struct Envelope {
+    pub sender_id: ClientId,
+    pub message: SyncMessage,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Welcome {
+    pub client_id: ClientId,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "type", content = "data", rename_all = "lowercase")]
+pub enum ServerMessage {
+    Welcome(Welcome),
+    Playback(Envelope),
 }
