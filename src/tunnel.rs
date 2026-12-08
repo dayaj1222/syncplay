@@ -1,6 +1,7 @@
 use std::{
     io::{self, BufRead, BufReader},
     process::{Child, Command, Stdio},
+    thread,
 };
 
 pub struct Tunnel {
@@ -8,23 +9,22 @@ pub struct Tunnel {
     url: String,
 }
 
-#[allow(dead_code)]
 impl Tunnel {
     pub fn new(local_url: &str) -> io::Result<Self> {
         let mut child = Command::new("cloudflared")
             .arg("tunnel")
             .arg("--url")
             .arg(local_url)
-            .stdout(Stdio::piped())
+            .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()?;
 
-        let stdout = child.stderr.take().expect("stdout should be piped");
-        let reader = BufReader::new(stdout);
+        let stderr = child.stderr.take().expect("stderr should be piped");
+        let mut lines = BufReader::new(stderr).lines();
 
         let mut url = String::new();
 
-        for line in reader.lines() {
+        for line in lines.by_ref() {
             let line = line?;
 
             let url_part = line
@@ -45,15 +45,20 @@ impl Tunnel {
             ));
         }
 
-        Ok(Tunnel { child, url })
-    }
+        // Keep reading logs, otherwise cloudflared writes into a closed pipe.
+        thread::spawn(move || lines.for_each(drop));
 
-    pub fn kill(&mut self) -> io::Result<()> {
-        self.child.kill()?;
-        Ok(())
+        Ok(Tunnel { child, url })
     }
 
     pub fn url(&self) -> &str {
         &self.url
+    }
+}
+
+impl Drop for Tunnel {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }

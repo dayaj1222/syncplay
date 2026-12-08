@@ -1,15 +1,26 @@
 use crate::net::{Envelope, ServerMessage, SyncMessage, Welcome};
 use axum::{
+    Router,
     extract::{
         State,
         ws::{Message, WebSocket, WebSocketUpgrade},
     },
     response::IntoResponse,
+    routing::any,
 };
 use std::sync::atomic::{AtomicU64, Ordering};
-use tokio::sync::broadcast;
+use tokio::{net::TcpListener, sync::broadcast};
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+pub async fn run(listener: TcpListener) {
+    let (tx, _) = broadcast::channel::<String>(32);
+    let app = Router::new().route("/", any(ws_handler)).with_state(tx);
+
+    if let Err(e) = axum::serve(listener, app).await {
+        eprintln!("[server] Server stopped: {e}");
+    }
+}
 
 async fn ws_handler(
     ws: WebSocketUpgrade,
@@ -34,16 +45,16 @@ async fn handle_socket(mut socket: WebSocket, tx: broadcast::Sender<String>, cli
 
             match result {
                 Ok(()) => {
-                    println!("Welcome message sent to: {client_id}");
+                    println!("[server] client {client_id} joined");
                 }
                 Err(e) => {
-                    eprintln!("Failed to send Welcome to {client_id}: {e}");
+                    eprintln!("[server] Failed to send Welcome to {client_id}: {e}");
                     return;
                 }
             }
         }
         Err(e) => {
-            eprintln!("Failed to serialize Welcome for {client_id}: {e}");
+            eprintln!("[server] Failed to serialize Welcome for {client_id}: {e}");
             return;
         }
     }
@@ -61,6 +72,8 @@ async fn handle_socket(mut socket: WebSocket, tx: broadcast::Sender<String>, cli
 
                                 match result {
                                     Ok(sync_message) => {
+                                        println!("[server] client {client_id}: {sync_message:?}");
+
                                         let envelope = Envelope {
                                             sender_id: client_id,
                                             message: sync_message,
@@ -78,40 +91,40 @@ async fn handle_socket(mut socket: WebSocket, tx: broadcast::Sender<String>, cli
                                                 let result = tx.send(msg);
 
                                                 match result {
-                                                    Ok(n) => {
-                                                        println!("Message sent to {n} users");
-                                                    }
+                                                    Ok(_) => {}
                                                     Err(e) => {
                                                         eprintln!(
-                                                            "Couldn't transmit message: {e}"
+                                                            "[server] Couldn't transmit message: {e}"
                                                         );
                                                     }
                                                 }
                                             }
                                             Err(e) => {
                                                 eprintln!(
-                                                    "Failed to serialize server message: {e}"
+                                                    "[server] Failed to serialize server message: {e}"
                                                 );
                                             }
                                         }
                                     }
                                     Err(e) => {
                                         eprintln!(
-                                            "Failed to deserialize client message: {e}"
+                                            "[server] Failed to deserialize client message: {e}"
                                         );
                                     }
                                 }
                             }
 
+                            Message::Ping(_) | Message::Pong(_) => {}
+
                             _ => {
-                                eprintln!("Message other than text appeard on the socket. CLosing..");
+                                eprintln!("[server] Message other than text appeared on the socket. Closing..");
                                 break;
                             }
                         }
                     }
 
                     Some(Err(error)) => {
-                        eprintln!("WebSocket receive error: {error}");
+                        eprintln!("[server] WebSocket receive error: {error}");
                         break;
                     }
 
@@ -142,14 +155,10 @@ async fn handle_socket(mut socket: WebSocket, tx: broadcast::Sender<String>, cli
                                             .await;
 
                                         match result {
-                                            Ok(()) => {
-                                                println!(
-                                                    "Message sent to {client_id}"
-                                                );
-                                            }
+                                            Ok(()) => {}
                                             Err(e) => {
                                                 eprintln!(
-                                                    "Failed to send message to {client_id}, closing socket: {e}"
+                                                    "[server] Failed to send message to {client_id}, closing socket: {e}"
                                                 );
                                                 break;
                                             }
@@ -161,18 +170,20 @@ async fn handle_socket(mut socket: WebSocket, tx: broadcast::Sender<String>, cli
                             }
                             Err(e) => {
                                 eprintln!(
-                                    "Failed to deserialize broadcast message for {client_id}: {e}"
+                                    "[server] Failed to deserialize broadcast message for {client_id}: {e}"
                                 );
                             }
                         }
                     }
 
                     Err(e) => {
-                        // Broadcast receive errors handled later.
-                        eprintln!("Broadcast receive error for {client_id}: {e}");
+                        // A slow client missed some messages; keep going.
+                        eprintln!("[server] Broadcast receive error for {client_id}: {e}");
                     }
                 }
             }
         }
     }
+
+    println!("[server] client {client_id} left");
 }

@@ -1,13 +1,11 @@
 use futures_util::{SinkExt, StreamExt};
-use serde_json;
 use tokio::{
     net::TcpStream,
     sync::mpsc::{Receiver, Sender},
-    sync::oneshot::Sender as OneShotSender,
 };
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
 
-use crate::net::{ClientId, ServerMessage, SyncMessage};
+use crate::net::{ServerMessage, SyncMessage};
 
 pub async fn try_connect(
     url: &str,
@@ -16,15 +14,12 @@ pub async fn try_connect(
     Ok(socket)
 }
 
-async fn run_net_client(
+pub async fn run_net_client(
     url: &str,
     tx: Sender<SyncMessage>,
     mut rx: Receiver<SyncMessage>,
-    tx_id: OneShotSender<ClientId>,
 ) -> Result<(), tokio_tungstenite::tungstenite::Error> {
     let mut socket = try_connect(url).await?;
-
-    let mut tx_id = Some(tx_id);
 
     loop {
         tokio::select! {
@@ -38,19 +33,19 @@ async fn run_net_client(
                             let result = socket.send(Message::Text(sync_message.into())).await;
                             match result {
                                 Ok(())=>{
-                                    println!("Client: Sync message sent");
+                                    println!("[client] -> {msg:?}");
                                 },
                                 Err(e)=>{
-                                    eprintln!("Client: Failed to send sync mssage: {e}");
+                                    eprintln!("[client] Failed to send sync message: {e}");
                                 }
                             }
                         },
                         Err(e)=>{
-                            eprintln!("Failed to serialize mpv sync message: {e}");
+                            eprintln!("[client] Failed to serialize mpv sync message: {e}");
                         }
                     }
                 }else{
-                    println!("Client: No message received from mpv. Closing socket..");
+                    println!("[client] No message received from mpv. Closing socket..");
                     break;
                 }
 
@@ -68,47 +63,43 @@ async fn run_net_client(
                                 Ok(server_message)=>{
                                     match server_message {
                                         ServerMessage::Welcome(welcome)=>{
-                                            // if welcome save our client id somewhere for future use.
-                                            if let Some(sender) = tx_id.take(){
-                                                let _ = sender.send(welcome.client_id);
-                                            }
-
+                                            println!("[client] connected as {}", welcome.client_id);
                                         },
                                         ServerMessage::Playback(envelope)=>{
                                             // Playback then transmit it to the tx channel so mpv
                                             // can respond to it
+                                            println!("[client] <- {:?}", envelope.message);
                                             let result = tx.send(envelope.message).await;
                                             match result {
-                                                Ok(())=>{
-                                                    println!("Client: Messsssage sent to MPV");
-                                                },
+                                                Ok(()) => {},
                                                 Err(e)=>{
-                                                    eprintln!("Client: Failed to send message to MPV: {e}");
+                                                    eprintln!("[client] Failed to send message to MPV: {e}");
                                                 }
                                             }
                                         }
                                     }
                                 },
                                 Err(e)=>{
-                                    eprintln!("Failed to deserialize server message: {e}");
+                                    eprintln!("[client] Failed to deserialize server message: {e}");
                                 }
                             }
                                 }
+                                Message::Ping(_) | Message::Pong(_) => {}
                                 _ =>{
-                                    eprintln!("Socket message format not matched, closing..");
+                                    eprintln!("[client] Socket message format not matched, closing..");
                                     break;
                                 }
                             }
 
                         },
                         Err(e)=>{
-                            eprintln!("Failed to get message: {e}");
+                            eprintln!("[client] Failed to get message: {e}");
                             break;
                         }
 
                     }
                 }else{
-                        eprintln!("Client: No message received form server. Closing socket..");
+                        eprintln!("[client] No message received from server. Closing socket..");
                         break;
                     }
             },

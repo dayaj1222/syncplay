@@ -3,10 +3,10 @@ pub mod server;
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "lowercase")]
 pub enum SyncMessage {
-    Seek(i32),
+    Seek(f64),
     Pause,
     Play,
 }

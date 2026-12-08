@@ -23,12 +23,12 @@ done
 sleep 0.5
 
 # 2. Start host and passively check kernel socket table until :7878 is LISTENING
-./target/debug/syncplay host /tmp/mpv1.sock &
+./target/debug/syncplay host /tmp/mpv1.sock 127.0.0.1:7878 &
 while ! ss -ltn | grep -q ":7878 "; do
     sleep 0.1
 done
 
 # 3. Connect the real guest
-./target/debug/syncplay guest /tmp/mpv2.sock &
+./target/debug/syncplay guest /tmp/mpv2.sock ws://127.0.0.1:7878 &
 
 wait
